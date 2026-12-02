@@ -84,7 +84,7 @@ still in the git history.
 |-------------------|------------------------------|-------|
 | `division`        | `Accountancy & Finance`      | The pill. Resolved via `lib/config.js`, so a Tracker department works too. |
 | `consultant`      | `Frankie Parker`             | Only used where the department alone cannot settle the division. |
-| `title`           | `Group Financial Accountant` | The lime full stop is added automatically. |
+| `title`           | `Head of // Supply Chain`    | The lime full stop is added automatically. `//` (or a newline, `%0A`) forces a line break; each piece still wraps on its own if it is too long. |
 | `location`        | `West Yorkshire`             | Second segment of the salary line. |
 | `salary_from` / `salary_to` | `90000` / `110000` | Becomes `£90,000 - £110,000`. |
 | `salary_period`   | `per Hour`                   | An hourly rate becomes `£20ph`. |

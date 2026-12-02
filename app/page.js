@@ -136,8 +136,8 @@ export default function Home() {
           </div>
 
           <div style={row}>
-            <label style={label}>Job title</label>
-            <input style={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Group Financial Accountant" />
+            <label style={label}>Job title — put <code>//</code> where you want a line break</label>
+            <input style={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Head of // Supply Chain" />
           </div>
 
           <div style={row}>
