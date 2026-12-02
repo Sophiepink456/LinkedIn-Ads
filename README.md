@@ -51,7 +51,7 @@ actually renders.
 
 | What | Where | Regenerate with |
 |------|-------|-----------------|
-| Four backgrounds | `public/bg/bg-0*.png` | export nodes 724:51 / 64 / 77 / 90 flat at 1080×1350 |
+| Four backgrounds | `public/bg/bg-0*.png` | export nodes 724:51 / 64 / 77 / 90 flat at 1080×1350, **then `python3 scripts/square-corners.py public/bg/*.png`** |
 | Logo, two cuts | `public/frames/logo-light.png` (white), `logo-dark.png` (#161616) | from the Figma SVGs — `bg-02` is light and needs the dark one |
 | Link dot | `public/frames/link-dot.png` | one cut suits both |
 | Fonts | `app/fonts/GSF-*.ttf` | `python3 scripts/font-widths.py` |
@@ -63,6 +63,13 @@ three static cuts — `opsz` 125 for the title, 35 for the salary line, 25 for t
 pill and the web address — and `scripts/font-widths.py` cuts them and prints the
 glyph-width table that `lib/ad-layout.js` measures with. Change a font size in
 the design and that script has to be re-run.
+
+**Squaring the corners is not optional.** The Figma frames carry a 5px corner
+radius, and Figma bakes it into an export by compositing the rounded corner over
+the white canvas behind it — so a fresh export arrives with a handful of opaque
+white pixels in each corner. On a 1080×1350 advert that is about 2px along each
+edge, and it still reads as four little white notches in a feed. One went out
+that way on 2 December 2026. `scripts/render-local.mjs` warns if it sees one.
 
 Until 2 December 2026 the advert carried a photograph across its top 647px with
 a textured panel beneath. The 34-photograph library, its face-detecting crop
