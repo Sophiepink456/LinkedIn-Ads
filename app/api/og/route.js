@@ -12,12 +12,27 @@ const LOGO_LIGHT = "/frames/logo-light.png";   // white wordmark
 const LOGO_DARK = "/frames/logo-dark.png";     // #161616 wordmark
 const LINK_ICON = "/frames/link-dot.png";
 
+// ---- Why the artwork URL carries a version ---------------------------------
+// next/og fetches the background over HTTP, and Next caches that fetch by URL
+// in a data cache that SURVIVES DEPLOYS. On 2 December the four backgrounds
+// were replaced to square off their corners; the new files went live and the
+// CDN served them correctly, but adverts kept rendering with the old white
+// corners because the renderer never re-fetched. Only the two backgrounds that
+// had been rendered before the fix were affected, which is what gave it away.
+//
+// The commit hash makes every deploy a fresh cache key, so replacing artwork
+// can never again be defeated by a cache nobody can see. Falls back to a
+// constant when the variable is missing, which is only local development.
+const ASSET_VERSION = process.env.VERCEL_GIT_COMMIT_SHA || "dev";
+
+const versioned = (url) => url + (url.includes("?") ? "&" : "?") + "v=" + ASSET_VERSION;
+
 function resolveImage(origin, file) {
   if (file.startsWith("http")) return file;
   const base = BACKGROUND_BASE_URL.startsWith("http")
     ? BACKGROUND_BASE_URL
     : origin + BACKGROUND_BASE_URL;
-  return base + file;
+  return versioned(base + file);
 }
 
 // A number that advances by one per advert sent. Falls back to a hash of the
@@ -126,8 +141,8 @@ export async function GET(req) {
     buildAd({
       background: background.url,
       ink: background.ink,
-      logo: origin + (background.ink === INK ? LOGO_DARK : LOGO_LIGHT),
-      linkIcon: origin + LINK_ICON,
+      logo: versioned(origin + (background.ink === INK ? LOGO_DARK : LOGO_LIGHT)),
+      linkIcon: versioned(origin + LINK_ICON),
       division,
       title,
       meta,
