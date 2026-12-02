@@ -10,9 +10,15 @@ default opsz of 18, the 100px title renders about 6% wider than
 
 So each size used in the advert gets its own cut:
 
-    GSF-display.ttf   opsz 100   the job title
+    GSF-display.ttf   opsz 125   the job title
     GSF-meta.ttf      opsz  35   the salary line
     GSF-small.ttf     opsz  25   the division pill and the web address
+
+The title was 100px in the first design and is 125px in the Automated Ads
+frames, so the display cut moved with it. A title that has to step down to fit
+still uses this one cut: re-cutting per step would mean shipping six fonts to
+gain a fraction of a percent, and the measurement table has to match whatever
+cut is actually loaded.
 
 All three at wght 500 (Medium — the brand file is not bold), wdth 100,
 GRAD 0, ROND 0, slnt 0, which are the values the brand file sets.
@@ -42,7 +48,7 @@ SRC = os.environ.get(
 )
 
 AXES = {"wght": 500, "wdth": 100, "GRAD": 0, "ROND": 0, "slnt": 0}
-CUTS = [(100, "display"), (35, "meta"), (25, "small")]
+CUTS = [(125, "display"), (35, "meta"), (25, "small")]
 
 # Everything an advert can contain: ASCII, the pound sign, dashes, a curly
 # apostrophe and the accented letters that turn up in names and places.

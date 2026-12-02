@@ -1,21 +1,22 @@
 import { ImageResponse } from "next/og";
-import { PHOTO_BASE_URL, PHOTO_SCRIM, backgroundsFor, resolveDivision, resolveType } from "../../../lib/config";
+import { BACKGROUND_BASE_URL, backgroundsFor, backgroundByName, resolveDivision, resolveType } from "../../../lib/config";
 import { formatSalary, parseRange } from "../../../lib/salary";
-import { buildAd, CANVAS_W, CANVAS_H, FONT_DISPLAY, FONT_META, FONT_SMALL, FONT_WEIGHT } from "../../../lib/ad-layout";
+import { buildAd, CANVAS_W, CANVAS_H, FONT_DISPLAY, FONT_META, FONT_SMALL, FONT_WEIGHT, INK, PAPER } from "../../../lib/ad-layout";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-// The three panel treatments from the brand file, exported from Figma. Which
-// one an advert gets is decided by ?seq, which the webhook increments, so
-// consecutive adverts cycle 1, 2, 3 rather than repeating at random.
-const TEXTURES = ["/frames/texture-1.png", "/frames/texture-2.png", "/frames/texture-3.png"];
-const LOGO = "/frames/logo.png";
-const LINK_ICON = "/frames/link-icon.png";
+// Two cuts of the wordmark: white for the three dark backgrounds, #161616 for
+// the light one. The lime link dot works on both.
+const LOGO_LIGHT = "/frames/logo-light.png";   // white wordmark
+const LOGO_DARK = "/frames/logo-dark.png";     // #161616 wordmark
+const LINK_ICON = "/frames/link-dot.png";
 
 function resolveImage(origin, file) {
   if (file.startsWith("http")) return file;
-  const base = PHOTO_BASE_URL.startsWith("http") ? PHOTO_BASE_URL : origin + PHOTO_BASE_URL;
+  const base = BACKGROUND_BASE_URL.startsWith("http")
+    ? BACKGROUND_BASE_URL
+    : origin + BACKGROUND_BASE_URL;
   return base + file;
 }
 
@@ -32,12 +33,28 @@ function sequenceFor(param, seed) {
   return hsh;
 }
 
-// Backgrounds step through the pool in order rather than being drawn at random,
-// so a run of adverts does not repeat the same photograph.
-function pickBackground(origin, param, division, seq) {
-  if (param && param !== "auto") return resolveImage(origin, param);
-  const pool = backgroundsFor(division);
-  return resolveImage(origin, pool[seq % pool.length]);
+// Backgrounds step through the four in order rather than being drawn at
+// random, so a run of adverts does not repeat the same artwork. Returns the
+// chosen artwork AND the text colour that goes with it, because one of the four
+// is light.
+function pickBackground(origin, param, seq) {
+  const pool = backgroundsFor();
+  let chosen = null;
+  if (param && param !== "auto") {
+    chosen = backgroundByName(param);
+    // An unrecognised ?image= is honoured as a straight file name, as it was
+    // before, but then there is nothing to say what colour the text should be:
+    // assume dark artwork, which is three of the four.
+    if (!chosen) {
+      return { url: resolveImage(origin, param), ink: PAPER };
+    }
+  } else {
+    chosen = pool[seq % pool.length];
+  }
+  return {
+    url: resolveImage(origin, chosen.file),
+    ink: chosen.ink === "dark" ? INK : PAPER,
+  };
 }
 
 // The URL ends "/api/og?..." with no extension, so anything downloading it has
@@ -89,15 +106,12 @@ export async function GET(req) {
     searchParams.get("employment_type"),
     searchParams.get("working_pattern")
   );
-  const meta = [salary, typeLabel, location].filter(Boolean).join(" | ");
+  // Order taken from the Automated Ads frames: salary, then location, then the
+  // contract type. The previous design put the type second.
+  const meta = [salary, location, typeLabel].filter(Boolean).join(" | ");
 
   const seq = sequenceFor(searchParams.get("seq"), title + "|" + location + "|" + division);
-  const styleParam = parseInt(searchParams.get("style") || "", 10);
-  const styleIndex = Number.isFinite(styleParam) && styleParam >= 1 && styleParam <= 3
-    ? styleParam - 1
-    : seq % TEXTURES.length;
-
-  const photo = pickBackground(origin, searchParams.get("image"), division, seq);
+  const background = pickBackground(origin, searchParams.get("image"), seq);
 
   // Three cuts of Google Sans Flex Medium, one per optical size used. See the
   // note in lib/ad-layout.js: the font's optical-size axis is what keeps the
@@ -110,17 +124,13 @@ export async function GET(req) {
 
   return new ImageResponse(
     buildAd({
-      photo,
-      texture: origin + TEXTURES[styleIndex],
-      logo: origin + LOGO,
+      background: background.url,
+      ink: background.ink,
+      logo: origin + (background.ink === INK ? LOGO_DARK : LOGO_LIGHT),
       linkIcon: origin + LINK_ICON,
       division,
       title,
       meta,
-      focus: searchParams.get("focus") || "center",
-      scrim: searchParams.get("scrim") === "1" ? true
-        : searchParams.get("scrim") === "0" ? false
-        : PHOTO_SCRIM,
     }),
     {
       width: CANVAS_W,

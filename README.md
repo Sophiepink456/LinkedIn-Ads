@@ -1,113 +1,141 @@
 # Elevation Ad Generator
 
-A small Next.js app that generates on-brand vacancy ads (1080×1350).
-It has two faces:
+A small Next.js app that renders on-brand vacancy adverts (1080×1350 PNG) and a
+few endpoints for working out why one did or did not go out.
 
-- **A form** (the home page) for making ads by hand.
-- **An API** (`/api/og`) that returns the finished PNG from a URL — this is
-  what Zapier calls for the automated "new job → ad" pipeline.
+It has two faces, both using the **same renderer**, so a hand-made advert and an
+automated one are identical:
 
-Both use the **same renderer**, so a hand-made ad and an automated one look
-identical. Because it's real code (not a fixed-canvas tool), the green sector
-label sits above the title and moves up with it, and the green full stop is
-built in — no workarounds needed.
+- **A form** (the home page) for making one by hand, plus a "why hasn't this job
+  come through?" lookup.
+- **An API** (`/api/og`) that returns the finished PNG from a URL.
+
+## How an advert actually reaches a consultant
+
+1. A consultant advertises a vacancy in **TrackerRMS**.
+2. Tracker fires a webhook at **`/api/tracker-hook`**.
+3. That route fetches the job live from Tracker, decides whether it should
+   produce an advert at all, checks it has not already been sent, and forwards
+   the job plus two image URLs to a **Zapier** webhook.
+4. Zapier emails the images to the consultant and their desk, from Gmail.
+
+`/api/og` only draws a picture. Everything about *who gets it* and *whether it
+is a repeat* is decided in `app/api/tracker-hook/route.js` and `lib/config.js`.
 
 ---
 
-## 1. Run it locally
+## The design
+
+Every number comes from Brand System > **"Automated Ads"**
+(Figma file `dQpO0rDkzxM9bmGr0aDWqR`, node `724:49`), read out of the file
+rather than measured off a screenshot:
+
+| Element       | Position                                          |
+|---------------|---------------------------------------------------|
+| Background    | full bleed 1080×1350, one of four                 |
+| Division pill | 100, 100 · height 74 · lime, black text           |
+| Title         | left 100, width 880 · 125px · **bottom-pinned at 826**, grows upward |
+| Salary line   | 100, 856 · 35px                                   |
+| Footer        | centred, 100px off the bottom · logo 390×81       |
+
+The title growing *upward* matters: the thing above it is the pill, 652px away,
+so a long title has room. The previous design grew downward into the salary
+line, and on 12 November a live advert had its third line sitting on the salary.
+
+Titles are measured word by word against a real glyph-width table before
+rendering, and step down through 125 → 108 → 94 → 82 → 72 → 62px until they
+clear the pill. `scripts/check-titles.mjs` proves the measurement matches what
+actually renders.
+
+### Assets
+
+| What | Where | Regenerate with |
+|------|-------|-----------------|
+| Four backgrounds | `public/bg/bg-0*.png` | export nodes 724:51 / 64 / 77 / 90 flat at 1080×1350 |
+| Logo, two cuts | `public/frames/logo-light.png` (white), `logo-dark.png` (#161616) | from the Figma SVGs — `bg-02` is light and needs the dark one |
+| Link dot | `public/frames/link-dot.png` | one cut suits both |
+| Fonts | `app/fonts/GSF-*.ttf` | `python3 scripts/font-widths.py` |
+
+Google Sans Flex has an **optical-size axis** that Figma drives from the font
+size. That is not cosmetic: at the font's default `opsz` of 18 the title renders
+about 6% wider than the brand file and loses a line break. So the font ships as
+three static cuts — `opsz` 125 for the title, 35 for the salary line, 25 for the
+pill and the web address — and `scripts/font-widths.py` cuts them and prints the
+glyph-width table that `lib/ad-layout.js` measures with. Change a font size in
+the design and that script has to be re-run.
+
+Until 2 December 2026 the advert carried a photograph across its top 647px with
+a textured panel beneath. The 34-photograph library, its face-detecting crop
+script and the three panel textures were retired with that design; they are all
+still in the git history.
+
+---
+
+## `/api/og` — the picture
+
+| Param             | Example                      | Notes |
+|-------------------|------------------------------|-------|
+| `division`        | `Accountancy & Finance`      | The pill. Resolved via `lib/config.js`, so a Tracker department works too. |
+| `consultant`      | `Frankie Parker`             | Only used where the department alone cannot settle the division. |
+| `title`           | `Group Financial Accountant` | The lime full stop is added automatically. |
+| `location`        | `West Yorkshire`             | Second segment of the salary line. |
+| `salary_from` / `salary_to` | `90000` / `110000` | Becomes `£90,000 - £110,000`. |
+| `salary_period`   | `per Hour`                   | An hourly rate becomes `£20ph`. |
+| `hide_salary`     | `yes`                        | Shows `Competitive`. |
+| `salary_text`     | `Competitive`                | Overrides the salary outright. |
+| `employment_type` | `Contract`                   | Third segment. Permanent prints nothing. |
+| `working_pattern` | `Part-time`                  | Third segment. Full-time prints nothing. |
+| `image`           | `auto`, `bg-02.png`, `2`     | `auto` steps through the four in order. |
+| `seq`             | `41`                         | The counter that makes `auto` step rather than repeat. |
+| `token`           | secret                       | Required when `SHARE_TOKEN` is set. |
+
+The salary line reads **salary | location | type**, which is the order the
+Automated Ads frames use.
+
+## The other endpoints
+
+| Endpoint | What it answers |
+|----------|-----------------|
+| `/api/tracker-hook?id=NNNNN&dry=1` | Why did this job not produce an advert? Reports the recipients, every reason it was skipped, and whether it is already recorded as sent. Sends nothing. |
+| `/api/tracker-hook?id=NNNNN&force=1` | Send it now, bypassing the repeat check. |
+| `/api/ad?ids=1,2,3` | The adverts for several jobs on one page, each with a verdict. Sends nothing. |
+| `/api/sweep?days=10` | Every advert published in the window, with a verdict each. `&verdict=missing` is the one that matters: jobs no advert has ever been sent for. |
+| `/api/health` | Is Tracker answering? Reports what its token says about itself. `&fields=1` lists a record's date fields. |
+
+## Environment
+
+| Variable | Why |
+|----------|-----|
+| `TRACKER_BEARER_TOKEN` | Exchanged for a JWT on every Tracker call. |
+| `ZAPIER_HOOK_URL` | Where a finished advert is forwarded. |
+| `UPSTASH_REDIS_REST_URL` / `_TOKEN` | The de-duplication memory and the shared Tracker token. |
+| `SHARE_TOKEN` | Guards every endpoint. |
+| `ADVERTS_PUBLISHED_FROM` | Adverts published before this date are ignored. |
+
+### Two things that will bite
+
+**The Tracker token lasts seven days and Tracker does not replace it.** It hands
+back the same token until the API key is regenerated — on 24 November it was
+still returning one that had died on the 19th, with a 200 on the exchange and a
+bare 401 on every lookup after it. `/api/sweep` warns from three days out.
+
+**A job re-advertised with identical details is skipped in silence.** The repeat
+check is a fingerprint of what the advert *says*, so a job advertised in October
+and re-published unchanged in November produces the same fingerprint and goes
+nowhere. `publishDate` cannot be used to tell those apart — Tracker bumps it
+whenever an advertised record is saved, measured at 55 of 291 updated records
+across two days — so `/api/sweep` reports them as *re-advertised and skipped*
+for a human to send with `&force=1`.
+
+## Working on the layout
 
 ```bash
-npm install
-npm run dev
+npm install --no-save satori@0.10.13 @resvg/resvg-js@2.6.2 pngjs@7.0.0
+
+node scripts/render-local.mjs <outDir>            # the four designs, as Figma has them
+node scripts/check-titles.mjs <outDir>            # every real title, measured vs rendered
 ```
 
-Open http://localhost:3000
-
-## 2. Add your assets
-
-Because all the branding (tint, "New Vacancy" pill, rings, logo, web address and
-the (i) icon) is baked into your **finished background photos**, the app only
-draws three things on top: the green sector line, the title (with green dot),
-and the location | salary line. So there's just one asset to add:
-
-1. **Background photos** — put your finished, branded, tinted `DSC*.jpg` images
-   in `public/backgrounds/`. Every image must use the **same layout** (same tint,
-   same logo/pill/(i) positions, 1080×1350) — only the photo behind changes — or
-   the wording won't line up across all of them. The filenames are listed in
-   `lib/config.js` (`BACKGROUNDS`); edit that list to match what you upload. To
-   host them on a CDN instead, set `PHOTO_BASE_URL` in `lib/config.js`.
-2. **Font** — the Area brand font is already included in `app/fonts/` (ExtraBold
-   for the title, SemiBold for the sector and location lines) and wired into the
-   renderer. Nothing to do.
-
-### Lining the wording up
-
-The wording positions are set by constants at the top of
-`app/api/og/route.js` (`TEXT_LEFT`, `TITLE_BLOCK_BOTTOM`, `LOCATION_LEFT`,
-`LOCATION_BOTTOM`, etc.), all measured in pixels from the bottom of the canvas.
-They're pre-set to match your layout; if the text sits a few pixels off against
-your real photos, nudge these numbers and redeploy.
-
-## 3. Deploy to Vercel
-
-1. Push this folder to a GitHub repo on your **company** account.
-2. In Vercel (company account), **New Project → Import** that repo → **Deploy**.
-3. That's it. Your API is live at:
-   `https://YOUR-APP.vercel.app/api/og`
-
----
-
-## The API (what Zapier calls)
-
-`GET /api/og` returns a PNG. Parameters:
-
-| Param             | Example                     | Notes                                                        |
-|-------------------|-----------------------------|--------------------------------------------------------------|
-| `division`        | `Accountancy & Finance`     | Green line. If `Engineering & Manufacturing`, split by consultant. |
-| `consultant`      | `Chris Ridgway`             | Only used to split the combined division. Also name the email. |
-| `title`           | `Group Financial Accountant`| Green full stop added automatically.                         |
-| `location`        | `West Yorkshire`            | First segment of the info line.                              |
-| `salary_from`     | `90000`                     | Formatted to `£90k`.                                          |
-| `salary_to`       | `110000`                    | Range becomes `£90k - £110k`.                                 |
-| `hide_salary`     | `yes` / `no`                | `yes` shows `£Competitive`.                                   |
-| `employment_type` | `Contract` / `Permanent` / `Temporary` | Adds a 3rd segment for Contract/Temporary.        |
-| `working_pattern` | `Full-time` / `Part-time`   | Adds a 3rd segment for Part-time.                            |
-| `image`           | `auto`                      | `auto` picks a random background.                            |
-| `token`           | secret                      | If `SHARE_TOKEN` is set in Vercel.                          |
-
-**Example:**
-
-```
-https://YOUR-APP.vercel.app/api/og?sector=PROCUREMENT%20%26%20SUPPLY%20CHAIN&title=Assistant%20Quantity%20Surveyor&location=Leeds&salary=45000&image=auto
-```
-
-Everything in the URL must be **URL-encoded** (spaces become `%20`, `&` becomes
-`%26`, and so on). In Zapier this happens for you when you map fields into the
-URL builder.
-
----
-
-## Wiring it into Zapier
-
-Your Zap:
-
-1. **Trigger** — new job from your LogicMelon → website feed (RSS by Zapier, or
-   Webhooks polling the feed URL).
-2. **(Optional) Formatter/Code** — tidy the fields if needed.
-3. **Webhooks by Zapier → GET** — the URL is
-   `https://YOUR-APP.vercel.app/api/og`, and you add the query parameters
-   (`sector`, `title`, `location`, `salary`, `image`) mapping each to the feed
-   field. Zapier encodes them for you. The response is the finished PNG.
-4. **Destination** — save the image or pass it to your posting step.
-
-Because `image=auto` re-rolls on every call, each ad gets a random background
-with no extra steps. Want random-within-sector instead? Split `BACKGROUNDS`
-into per-sector lists in `lib/config.js` and pick from the one matching
-`sector`.
-
-### Locking the API down (recommended)
-
-As written, anyone who knows the URL can generate an image. If you'd rather it
-be private, add a secret: in `app/api/og/route.js` read a `token` query param
-and reject the request unless it matches an env var you set in Vercel. Then add
-that same `token` to the Zapier call.
+Both render the *same element tree* `lib/ad-layout.js` hands to next/og, so a
+local render can be diffed against the Figma frames pixel for pixel. Duplicating
+the markup in a test is what lets a layout drift from the design unnoticed.

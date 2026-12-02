@@ -173,10 +173,14 @@ export default function Home() {
           </div>
 
           <div style={row}>
-            <label style={label}>Background photo</label>
+            <label style={label}>Background artwork</label>
             <select style={field} value={image} onChange={(e) => setImage(e.target.value)}>
-              <option value="auto">Auto (random)</option>
-              {BACKGROUNDS.map((b) => (<option key={b} value={b}>{b}</option>))}
+              <option value="auto">Auto (rotates)</option>
+              {BACKGROUNDS.map((b, i) => (
+                <option key={b.file} value={b.file}>
+                  {"Design " + (i + 1) + (b.ink === "dark" ? " (light)" : "")}
+                </option>
+              ))}
             </select>
           </div>
 
