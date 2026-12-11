@@ -1,6 +1,6 @@
 import { mapOpportunity } from "../../../lib/mapping";
 import { COMPETITIVE_LABEL, isExcludedDepartment, isTestRecord, resolveDivision, recipientsFor,
-  dedupeKeyFor, lastSentKeyFor, LAST_SENT_TTL_S, hookSeenKeyFor, HOOK_SEEN_TTL_S } from "../../../lib/config";
+  dedupeKeyFor, lastSentKeyFor, LAST_SENT_TTL_S, hookSeenKeyFor, HOOK_SEEN_TTL_S, toggleStateKeyFor, TOGGLE_STATE_TTL_S } from "../../../lib/config";
 import { getOpportunityResult } from "../../../lib/tracker";
 import { claim, release, seen, kvConfigured, nextSequence, kvSet, kvGet } from "../../../lib/kv";
 
@@ -234,8 +234,37 @@ async function handle(req, body) {
 
   const f = mapOpportunity(opp);
 
+  // ---- The toggle, as we last saw it --------------------------------------
+  // Read BEFORE the gate below and written on every webhook, whatever the
+  // toggle says and whatever the gate decides. Recording it only for jobs
+  // that pass the gate would miss the moment it goes to No — and then the
+  // next Yes would not look like a change, and no advert would fire.
+  let previousToggle = null;
+  if (kvConfigured()) {
+    try {
+      const raw = await kvGet(toggleStateKeyFor(f.id));
+      if (raw) { try { previousToggle = JSON.parse(raw); } catch { previousToggle = null; } }
+    } catch { previousToggle = null; }
+    if (!dryRun) {
+      // Written before the advert is sent, not after: a second webhook
+      // arriving while this one is still working then sees the toggle as
+      // already Yes and does not send a second advert.
+      try {
+        await kvSet(toggleStateKeyFor(f.id), JSON.stringify({
+          publishOnline: f.publishOnline, at: new Date().toISOString(),
+        }), TOGGLE_STATE_TTL_S);
+      } catch { /* a lost note is better than a lost advert */ }
+    }
+  }
+  const wasOn = previousToggle ? previousToggle.publishOnline === true : null;
+
   const reasons = [];
-  if (!f.advertised) reasons.push("advertStatus is not A — job is not advertised");
+  // THE GATE, from 11 December 2026: the "Publish On My Website?" toggle.
+  // It replaced advertStatus "A". Elevation's process now requires the toggle
+  // to be set to Yes for a job to reach the company website, so it marks the
+  // moment a consultant means the job to go live — where advertStatus only
+  // said the Tracker advert record existed, and said nothing about when.
+  if (!f.publishOnline) reasons.push('"Publish On My Website?" is not set to Yes');
   // Current pipeline status, not the historical filled date — a job filled in
   // July and re-advertised in October must still get an ad.
   if (f.dead) reasons.push("status is " + (f.status || "(none)") + " — not advertising");
@@ -310,55 +339,81 @@ async function handle(req, body) {
     const lastFor = lastSent ? String(lastSent.publishDate || "").slice(0, 10) : "";
     const reAdvertised = !!(alreadySent === true && lastFor && publishDate > lastFor);
 
+    // What the TOGGLE rule would do. This has to describe the live rule, not
+    // the one it replaced, or the endpoint people use to ask "why didn't this
+    // come through?" answers about a rule that is no longer running.
+    const everSent = alreadySent === true || !!lastSent;
+    const verdict =
+      wasOn === false
+        ? "the toggle has just been set to Yes — the webhook would send this advert"
+        : wasOn === true
+          ? "the toggle was already Yes, so a webhook now is some other edit and would NOT send." +
+            " To advertise it again, set the toggle to No and back to Yes — or use the link below."
+          : everSent
+            ? "first time we have seen this job since the toggle became the trigger, and an advert" +
+              " has already gone out for it, so a webhook now would NOT send. Toggle it off and on" +
+              " to advertise it again, or use the link below."
+            : "first time we have seen this job and no advert has ever gone out for it — the" +
+              " webhook would send this advert";
+
     return ok({
       ok: true,
       dryRun: true,
-      alreadySent,
-      reAdvertised,
+      publishOnline: f.publishOnline,
+      toggleWasLastSeenAs: wasOn === null ? "never seen before" : (wasOn ? "Yes" : "No"),
+      advertStatus: f.advertStatus || "(blank)",
+      verdict,
+      // Kept for history: these drove the rule until 11 December 2026 and
+      // still answer "has this job ever had an advert, and for what?".
+      everSentAnAdvert: everSent,
       lastAdvertSentFor: lastFor || null,
       lastAdvertSentAt: lastSent ? String(lastSent.sentAt || "").slice(0, 10) || null : null,
       lastWebhook: lastWebhook || "no record of Tracker ever pinging us about this job",
-      verdict: reAdvertised
-        ? "RE-ADVERTISED AND SKIPPED. The last advert went out on " +
-          (String((lastSent && lastSent.sentAt) || "").slice(0, 10) || "an unknown date") +
-          " for publish date " + lastFor + ", and this job now shows " + publishDate +
-          ". Nothing on the advert itself changed, so it produced the same de-duplication key" +
-          " and the webhook treated it as a repeat. Use the link below to send it."
-        : alreadySent === true
-          ? "already recorded as sent — the webhook would skip this." +
-            (lastFor
-              ? " The last advert went out for publish date " + lastFor + ", which matches this one."
-              : " There is no record of WHICH advert went out (it predates that being kept), so a" +
-                " re-advertise cannot be ruled out here — check the Sent folder.") +
-            " If the email never arrived, re-send with the link below."
-        : alreadySent === false
-          ? "not in the memory — the webhook would send this advert"
-          : "memory not checked (not configured, or unreachable)",
       resend: url.origin + "/api/tracker-hook?id=" + recordId + "&force=1" + (token ? "&token=" + token : ""),
       wouldSend: payload,
     });
   }
 
-  // --- Has this exact advert already gone out? ---
-  // Decided here rather than in Zapier. Zapier's storage capped at 500
-  // entries and, once full, accepted writes and discarded them, so every
-  // ping looked like a new advert and consultants were emailed on every
-  // Tracker edit. claim() is atomic: it returns true only if this key was
-  // not already present, and reserves it in the same step.
+  // --- Has the toggle just been set to Yes? ---
+  // The advert fires on the CHANGE, not on the toggle being on, so a webhook
+  // for any other edit to a job that is already live does not re-send.
+  //
+  // This replaced a fingerprint of what the advert said. That fingerprint
+  // could not tell a job re-advertised with identical details from a job
+  // nobody had touched — it produced the same key either way — so those went
+  // out silently and were only ever found by hand: 45223, 45296, 45773. A
+  // toggle has no such blind spot, because the event is the change itself.
   if (!force && kvConfigured()) {
-    let fresh;
-    try {
-      fresh = await claim(payload.dedupeKey);
-    } catch (e) {
-      // Never let a memory failure silence an advert. Better a duplicate
-      // than a job that never reaches its consultant.
-      return ok({ ok: true, id: recordId, title: f.title, sent: false, error: "memory unavailable: " + String((e && e.message) || e) });
+    let fire, why;
+    if (wasOn === false) {
+      fire = true;
+      why = "the toggle has just been set to Yes";
+    } else if (wasOn === true) {
+      fire = false;
+      why = "the toggle was already Yes — this webhook is some other edit";
+    } else {
+      // Never seen this job before, so there is no previous value to compare
+      // against and no way to tell a toggle just set from one that has been
+      // Yes for weeks. Fall back to the only other evidence there is: whether
+      // an advert has ever gone out for this job. That keeps a genuine first
+      // toggle working from day one, without every job already sitting on Yes
+      // firing the next time somebody edits it.
+      let everSent = false;
+      try { everSent = !!(await kvGet(lastSentKeyFor(f.id))); } catch { everSent = false; }
+      if (!everSent) {
+        try { everSent = (await seen(payload.dedupeKey)) === true; } catch { /* leave as false */ }
+      }
+      fire = !everSent;
+      why = everSent
+        ? "first time we have seen this job, and an advert has already gone out for it"
+        : "first time we have seen this job and no advert has ever gone out for it";
     }
-    if (!fresh) {
-      await noteHook("skipped as a repeat", {
-        advertStatus: f.advertStatus || "", publishOnline: f.publishOnline,
+
+    if (!fire) {
+      await noteHook("skipped", {
+        reasons: [why], advertStatus: f.advertStatus || "", publishOnline: f.publishOnline,
       });
-      return ok({ ok: true, id: recordId, title: f.title, skipped: ["already sent — nothing on the advert has changed"] });
+      return ok({ ok: true, id: recordId, title: f.title, skipped: [why] });
     }
   }
 

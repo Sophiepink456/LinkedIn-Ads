@@ -278,6 +278,17 @@ export async function GET(req) {
     return bits.join("\n");
   });
 
+  // The verdicts below still describe the rule that ran until 11 December
+  // 2026 — advertStatus "A" plus a fingerprint of what the advert said. The
+  // webhook now fires on the "Publish On My Website?" toggle changing to Yes.
+  // Until this is reworked, read "would send" as "no advert has ever gone out
+  // for this job", which is still true and still worth knowing, rather than as
+  // a prediction of what the webhook will do next.
+  const ruleNote =
+    "Verdicts here describe the pre-11-December rule. The webhook now fires on the" +
+    " \"Publish On My Website?\" toggle changing to Yes; /api/tracker-hook?dry=1 is" +
+    " authoritative for a single job.";
+
   const counts = {
     wouldSend: jobs.filter((j) => j.verdict === "would send").length,
     reAdvertised: jobs.filter((j) => j.reAdvertised).length,
@@ -338,6 +349,7 @@ export async function GET(req) {
 
   return new Response(JSON.stringify({
     generatedAt: new Date().toISOString(),
+    readThis: ruleNote,
     publishedOnOrAfter: cutoff,
     searchedBackTo: daysAgoISO(Math.min(MAX_TRAWL_DAYS, Math.max(TRAWL_DAYS, days + 1))),
     couldNotRead: failed,

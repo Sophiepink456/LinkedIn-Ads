@@ -12,7 +12,9 @@ automated one are identical:
 
 ## How an advert actually reaches a consultant
 
-1. A consultant advertises a vacancy in **TrackerRMS**.
+1. A consultant sets **"Publish On My Website?" to Yes** on a vacancy in
+   **TrackerRMS**. That toggle is Elevation's own step for putting a job on the
+   company website, so it marks the moment the job goes live.
 2. Tracker fires a webhook at **`/api/tracker-hook`**.
 3. That route fetches the job live from Tracker, decides whether it should
    produce an advert at all, checks it has not already been sent, and forwards
@@ -126,13 +128,22 @@ back the same token until the API key is regenerated — on 24 November it was
 still returning one that had died on the 19th, with a 200 on the exchange and a
 bare 401 on every lookup after it. `/api/sweep` warns from three days out.
 
-**A job re-advertised with identical details is skipped in silence.** The repeat
-check is a fingerprint of what the advert *says*, so a job advertised in October
-and re-published unchanged in November produces the same fingerprint and goes
-nowhere. `publishDate` cannot be used to tell those apart — Tracker bumps it
-whenever an advertised record is saved, measured at 55 of 291 updated records
-across two days — so `/api/sweep` reports them as *re-advertised and skipped*
-for a human to send with `&force=1`.
+**The advert fires on the toggle CHANGING to Yes, not on it being Yes.** So a
+job already live does not re-send every time somebody edits it — and to
+advertise one again you set the toggle to No and back to Yes. The last value is
+remembered per job for a year.
+
+Until 11 December 2026 the gate was `advertStatus == "A"` and the repeat check
+was a fingerprint of what the advert *said*. That fingerprint could not tell a
+job re-advertised with identical details from one nobody had touched — it
+produced the same key either way — so those went out silently and were only
+ever found by hand: 45223, 45296, 45773. `publishDate` could not fix it either,
+because Tracker bumps it whenever an advertised record is saved, measured at 55
+of 291 updated records across two days. A toggle has no such blind spot,
+because the event is the change itself.
+
+`/api/sweep`'s verdicts still describe the old rule; `/api/tracker-hook?dry=1`
+is authoritative for a single job.
 
 ## Working on the layout
 
