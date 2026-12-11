@@ -213,7 +213,20 @@ async function handle(req, body) {
   }
 
   if (reasons.length) {
-    return ok({ ok: true, id: recordId, title: f.title, skipped: reasons });
+    // The fields that decide this are reported alongside the reasons. A bare
+    // "advertStatus is not A" leaves the obvious next question — well, what IS
+    // it, and what is the website toggle set to? — needing another round trip,
+    // and that is exactly the question being asked of this endpoint.
+    return ok({
+      ok: true,
+      id: recordId,
+      title: f.title,
+      skipped: reasons,
+      advertStatus: f.advertStatus || "(blank)",
+      publishOnline: f.publishOnline,
+      publishDate: f.publishDate,
+      status: f.status,
+    });
   }
 
   // One counter shared by every advert, so the styles rotate 1, 2, 3 rather
