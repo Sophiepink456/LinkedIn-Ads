@@ -205,6 +205,9 @@ export async function GET(req) {
         status: f.status,
         department: f.department,
         publishDate,
+        // The "Publish On My Website?" toggle. Reported but NOT acted on —
+        // see the counts below.
+        publishOnline: f.publishOnline,
         verdict: skipped.length ? "blocked"
           : reAdvertised ? "re-advertised since the last advert"
           : alreadySent === true ? "already recorded as sent"
@@ -281,6 +284,16 @@ export async function GET(req) {
     alreadySent: jobs.filter((j) => j.verdict === "already recorded as sent").length,
     blocked: jobs.filter((j) => j.verdict === "blocked").length,
     noAddressOnFile: jobs.filter((j) => j.noAddressOnFile).length,
+    // Toggling "Publish On My Website?" to Yes has been proposed as the thing
+    // that should fire an advert, instead of the current rules. It would be a
+    // far better signal than anything available now — an explicit human
+    // action, which would also fix a job re-advertised with identical details
+    // going out silently. It only works if consultants actually set it, and
+    // the October note above mapOpportunity says jobs reach the website with
+    // it off. This is that question as a number: how many of the jobs that
+    // WERE advertised have the toggle on.
+    publishOnlineYes: jobs.filter((j) => j.publishOnline).length,
+    publishOnlineNo: jobs.filter((j) => !j.publishOnline).length,
     // Adverts that went out before this record was kept. Not a problem, but
     // they cannot be checked for re-advertising, so the number matters when
     // reading reAdvertised as "the full list".

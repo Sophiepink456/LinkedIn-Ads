@@ -130,6 +130,11 @@ function buildPayload(f, origin, token, force, seq) {
     reference: f.reference,
     publishDate: f.publishDate,
     status: f.status,
+    advertStatus: f.advertStatus,
+    // The "Publish On My Website?" toggle. Reported but NOT acted on: it is
+    // here to settle whether consultants actually set it, because toggling it
+    // has been proposed as the thing that should fire an advert.
+    publishOnline: f.publishOnline,
     imageUrl: origin + "/api/og?" + withSalary.toString(),
     imageUrlCompetitive: origin + "/api/og?" + competitive.toString(),
   };
