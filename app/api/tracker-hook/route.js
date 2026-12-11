@@ -1,6 +1,6 @@
 import { mapOpportunity } from "../../../lib/mapping";
 import { COMPETITIVE_LABEL, isExcludedDepartment, isTestRecord, resolveDivision, recipientsFor,
-  dedupeKeyFor, lastSentKeyFor, LAST_SENT_TTL_S } from "../../../lib/config";
+  dedupeKeyFor, lastSentKeyFor, LAST_SENT_TTL_S, hookSeenKeyFor, HOOK_SEEN_TTL_S } from "../../../lib/config";
 import { getOpportunityResult } from "../../../lib/tracker";
 import { claim, release, seen, kvConfigured, nextSequence, kvSet, kvGet } from "../../../lib/kv";
 
@@ -164,6 +164,40 @@ async function handle(req, body) {
     return ok({ ok: true, skipped: "no record id found in payload", received: body });
   }
 
+  // ---- Did Tracker tell us about this job, and when? ------------------------
+  // Every time an advert has gone missing, the first question has been
+  // "did Tracker even ping us?" — and there has been no way to answer it,
+  // because nothing was written for a job that got skipped or whose look-up
+  // failed. So a job Tracker never mentioned and a job we rejected looked
+  // identical from outside.
+  //
+  // One record per job, written on arrival, before anything can go wrong. It
+  // is also what will settle whether Tracker fires when only the "Publish On
+  // My Website?" toggle changes, which decides whether that toggle can become
+  // the trigger.
+  //
+  // Diagnostic only: nothing reads this to decide whether to send. A failure
+  // here must never cost an advert, hence the catch.
+  const noteHook = async (outcome, fields) => {
+    if (!kvConfigured() || dryRun) return;
+    try {
+      await kvSet(hookSeenKeyFor(recordId), JSON.stringify({
+        at: new Date().toISOString(), outcome, ...(fields || {}),
+      }), HOOK_SEEN_TTL_S);
+    } catch { /* diagnostics must never break the send */ }
+  };
+  await noteHook("received");
+
+  // A dry run reports the PREVIOUS ping rather than recording one of its own —
+  // it is a question, not an event, which is why noteHook skips writing above.
+  let lastWebhook = null;
+  if (dryRun && kvConfigured()) {
+    try {
+      const raw = await kvGet(hookSeenKeyFor(recordId));
+      if (raw) { try { lastWebhook = JSON.parse(raw); } catch { lastWebhook = null; } }
+    } catch { lastWebhook = null; }
+  }
+
   // A rejected look-up used to be reported as "record not found", which is
   // the same lie the preview page told: the advert was dropped silently and
   // the job looked like it simply did not exist. Tracker invalidates the
@@ -183,6 +217,7 @@ async function handle(req, body) {
   if (!result.ok && result.status !== 404) {
     // ok:false so this shows as a failure rather than a quiet skip. Nothing
     // has been claimed, so the next ping on this job will try again.
+    await noteHook("could not read the job from Tracker", { reason: result.reason });
     return ok({
       ok: false,
       id: recordId,
@@ -192,7 +227,10 @@ async function handle(req, body) {
   }
 
   const opp = result.data;
-  if (!opp) return ok({ ok: true, id: recordId, skipped: "record not found" });
+  if (!opp) {
+    await noteHook("record not found in Tracker");
+    return ok({ ok: true, id: recordId, skipped: "record not found" });
+  }
 
   const f = mapOpportunity(opp);
 
@@ -213,6 +251,9 @@ async function handle(req, body) {
   }
 
   if (reasons.length) {
+    await noteHook("skipped", {
+      reasons, advertStatus: f.advertStatus || "", publishOnline: f.publishOnline,
+    });
     // The fields that decide this are reported alongside the reasons. A bare
     // "advertStatus is not A" leaves the obvious next question — well, what IS
     // it, and what is the website toggle set to? — needing another round trip,
@@ -226,6 +267,7 @@ async function handle(req, body) {
       publishOnline: f.publishOnline,
       publishDate: f.publishDate,
       status: f.status,
+      lastWebhook: lastWebhook || "no record of Tracker ever pinging us about this job",
     });
   }
 
@@ -275,6 +317,7 @@ async function handle(req, body) {
       reAdvertised,
       lastAdvertSentFor: lastFor || null,
       lastAdvertSentAt: lastSent ? String(lastSent.sentAt || "").slice(0, 10) || null : null,
+      lastWebhook: lastWebhook || "no record of Tracker ever pinging us about this job",
       verdict: reAdvertised
         ? "RE-ADVERTISED AND SKIPPED. The last advert went out on " +
           (String((lastSent && lastSent.sentAt) || "").slice(0, 10) || "an unknown date") +
@@ -312,6 +355,9 @@ async function handle(req, body) {
       return ok({ ok: true, id: recordId, title: f.title, sent: false, error: "memory unavailable: " + String((e && e.message) || e) });
     }
     if (!fresh) {
+      await noteHook("skipped as a repeat", {
+        advertStatus: f.advertStatus || "", publishOnline: f.publishOnline,
+      });
       return ok({ ok: true, id: recordId, title: f.title, skipped: ["already sent — nothing on the advert has changed"] });
     }
   }
@@ -351,6 +397,9 @@ async function handle(req, body) {
     } catch { /* the advert is out; this is only the record of it */ }
   }
 
+  await noteHook(forwarded.ok ? "advert sent" : "forwarding failed", {
+    advertStatus: f.advertStatus || "", publishOnline: f.publishOnline,
+  });
   return ok({ ok: true, id: recordId, title: f.title, sent: forwarded.ok, forwarded });
 }
 
